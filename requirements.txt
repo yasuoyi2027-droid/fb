@@ -1,0 +1,2 @@
+# stdlib pura — nenhum pacote de runtime.
+# (imageio-ffmpeg só foi usado aqui no sandbox pra gerar os vídeos.)

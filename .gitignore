@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+checkout.db
+checkout.db-wal
+checkout.db-shm
+.env
+.tmp/

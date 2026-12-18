@@ -1,0 +1,21 @@
+app = "meta-recompensas-ar"
+primary_region = "eze"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HOST = "0.0.0.0"
+  ZENITH_DB = "/data/checkout.db"
+  ZENITH_ENV = "production"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[mounts]]
+  source = "dados"
+  destination = "/data"

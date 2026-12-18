@@ -1,0 +1,4 @@
+# Netlify / Cloudflare Pages: o fallback de SPA que o serve.py já faz.
+# Precisa existir aqui porque host estático não roda Python.
+/api/*  s2  200
+/*      /index.html  200
