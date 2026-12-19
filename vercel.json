@@ -1,48 +1,51 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": null,
-  "installCommand": null,
-  "outputDirectory": ".",
-  "cleanUrls": true,
-  "trailingSlash": false,
+  "version": 2,
+  "builds": [
+    {
+      "src": "api/**/*.py",
+      "use": "@vercel/python"
+    },
+    {
+      "src": "**/*.{html,css,js,mjs,svg,png,webp,gif,jpg,jpeg,ico,mp4,webm,woff,woff2,txt,json}",
+      "use": "@vercel/static"
+    }
+  ],
   "functions": {
-    "api/pix-criar.py": {
+    "api/*.py": {
       "maxDuration": 10
-    },
-    "api/pix-status.py": {
-      "maxDuration": 10
-    },
-    "api/zenith-webhook.py": {
-      "maxDuration": 10
-    },
-    "api/zenith-health.py": {
-      "maxDuration": 5
     }
   },
-  "rewrites": [
+  "routes": [
     {
-      "source": "/api/pix-criar",
-      "destination": "/api/pix-criar"
+      "src": "/api/(.*)\\.php",
+      "dest": "/api/$1"
     },
     {
-      "source": "/api/pix-status",
-      "destination": "/api/pix-status"
+      "src": "/api/pix-criar",
+      "dest": "/api/pix-criar.py"
     },
     {
-      "source": "/api/zenith-webhook",
-      "destination": "/api/zenith-webhook"
+      "src": "/api/pix-status",
+      "dest": "/api/pix-status.py"
     },
     {
-      "source": "/api/zenith-health",
-      "destination": "/api/zenith-health"
+      "src": "/api/zenith-webhook",
+      "dest": "/api/zenith-webhook.py"
     },
     {
-      "source": "/api/healthz",
-      "destination": "/api/zenith-health"
+      "src": "/api/zenith-health",
+      "dest": "/api/zenith-health.py"
     },
     {
-      "source": "/((?!api/|assets/|img/|es-ar-translation\\.js|favicon\\.svg).*)",
-      "destination": "/index.html"
+      "src": "/api/healthz",
+      "dest": "/api/zenith-health.py"
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/((?!api/|assets/|img/|es-ar-translation\\.js|favicon\\.svg).*)",
+      "dest": "/index.html"
     }
   ],
   "headers": [
