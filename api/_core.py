@@ -13,12 +13,11 @@ from contextlib import contextmanager
 from urllib import request as _req
 from urllib.error import HTTPError, URLError
 
-API     = os.environ.get("ZENITH_API", "https://api.zenithpayments.com/v1")
-# Serve.py chama de ZENITH_PUB/ZENITH_SEC; o painel da Zenith chama de key.
-# Aceita os três nomes pra que o mesmo .env funcione nos dois hosts.
-PUB     = os.environ.get("ZENITH_PUB", "")
-KEY     = os.environ.get("ZENITH_KEY") or PUB
-SEC     = os.environ.get("ZENITH_SEC", "")
+API     = os.environ.get("ZENITH_API", "https://api.zenithworld.com.br")
+# Nomes do contrato + fallback pros antigos (ZENITH_PUB/ZENITH_KEY/ZENITH_SEC).
+PUB     = os.environ.get("ZENITH_PUBLIC_KEY") or os.environ.get("ZENITH_PUB") or os.environ.get("ZENITH_KEY", "")
+SEC     = os.environ.get("ZENITH_SECRET_KEY") or os.environ.get("ZENITH_SEC", "")
+KEY     = PUB  # alias retrocompativel
 TIMEOUT = float(os.environ.get("ZENITH_TIMEOUT", "8"))
 ENVIO   = os.environ.get("ZENITH_ENV", "production")
 LIVE    = os.environ.get("ZENITH_LIVE", "1") != "0"
@@ -33,7 +32,7 @@ _CAMPOS = [
     ("currency", "TEXT"), ("method", "TEXT"), ("categoria", "TEXT"),
     ("status", "TEXT"), ("pago", "INTEGER"), ("origem", "TEXT"),
     ("due", "REAL"), ("criado", "REAL"), ("atualizado", "REAL"),
-    ("descricao", "TEXT"), ("customer", "TEXT"), ("utm", "TEXT"),
+    ("descricao", "TEXT"), ("customer", "TEXT"), ("utm", "TEXT"), ("idempotency_key", "TEXT"),
     ("zenith", "TEXT"), ("erro", "TEXT"),
 ]
 
@@ -52,6 +51,9 @@ def db_init():
         c.execute("CREATE TABLE IF NOT EXISTS checkout (%s)"
                   % ", ".join("%s %s" % kv for kv in _CAMPOS))
         c.execute("CREATE INDEX IF NOT EXISTS ix_pending ON checkout(status, origem, due)")
+        _cols = {r[1] for r in c.execute("PRAGMA table_info(checkout)")}
+        if "idempotency_key" not in _cols:
+            c.execute("ALTER TABLE checkout ADD COLUMN idempotency_key TEXT")
         c.execute("CREATE TABLE IF NOT EXISTS evento (id TEXT PRIMARY KEY, corpo TEXT, received REAL)")
         c.commit()
 
@@ -134,19 +136,48 @@ def cvu_falsa(txid):
     return "CVU-%04d%04d" % (h % 10000, (h >> 8) % 10000)
 
 
-def zenith_post(caminho, corpo):
-    # Sem chave e sem LIVE, a ordem nasce local e o relógio confirma.
-    """POST na Zenith. Degrada pra None se a API não resolver."""
+def zenith_request(metodo, caminho, corpo=None, idempotency_key=None):
+    """Chamada server-to-server. Degrada pra None se a API nao resolver."""
     if not KEY:
         return None
-    r = _req.Request(API + caminho, method="POST")
+    r = _req.Request(API.rstrip("/") + caminho, method=metodo)
     r.add_header("Content-Type", "application/json")
-    r.add_header("Authorization", "Bearer " + KEY)
+    r.add_header("Accept", "application/json")
+    r.add_header("X-API-Key", PUB)
+    r.add_header("X-API-Secret", SEC)
+    if idempotency_key:
+        r.add_header("Idempotency-Key", idempotency_key)
     try:
-        with _req.urlopen(r, data=json.dumps(corpo).encode(), timeout=TIMEOUT) as x:
+        with _req.urlopen(r, data=(json.dumps(corpo).encode() if corpo is not None else None), timeout=TIMEOUT) as x:
             return json.loads(x.read())
     except (HTTPError, URLError, OSError, ValueError):
         return None
+
+
+def zenith_post(caminho, corpo):
+    return zenith_request("POST", caminho, corpo)
+
+
+def payload_checkout(amount, cliente, txid, idempotency_key, utm=None, host="", descricao=""):
+    """Payload do contrato: POST /integrations/checkouts (bank-transfer/CVU)."""
+    base = ("https://" + host) if host else ""
+    return {
+        "amount": amount, "currency": "ARS", "country": "AR",
+        "environment": ENVIO, "paymentMethod": "bank-transfer",
+        "referenceId": txid,
+        "customerName": (cliente or {}).get("name") or "",
+        "customerEmail": (cliente or {}).get("email") or "",
+        "returnUrl": os.environ.get("ZENITH_RETURN_URL") or (base + "/resgate" if base else ""),
+        "cancelUrl": os.environ.get("ZENITH_CANCEL_URL") or (base + "/resgatar" if base else ""),
+        "metadata": {"utm": utm or {}, "descricao": descricao or "Checkout"},
+    }, idempotency_key
+
+
+def janela_ok(timestamp, max_seg=300):
+    try:
+        return abs(time.time() - float(timestamp)) <= max_seg
+    except (TypeError, ValueError):
+        return False
 
 
 def verificar_assinatura(body, header):
