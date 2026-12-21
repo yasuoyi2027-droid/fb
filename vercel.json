@@ -8,5 +8,10 @@
       "source": "/((?!api/|assets/|img/|es-ar-translation\\.js|favicon\\.svg).*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/*.py": {
+      "maxDuration": 10
+    }
+  }
 }
