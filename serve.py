@@ -48,6 +48,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from contextlib import contextmanager
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -57,9 +58,10 @@ PORT = int(os.environ.get("PORT") or (sys.argv[1] if len(sys.argv) > 1 else 8080
 
 # ------------------------------------------------------------------ Zenith
 
-ZENITH_API = os.environ.get("ZENITH_API", "https://api.zenithpayments.com/v1")
-ZENITH_PUB = os.environ.get("ZENITH_PUB", "zp_pub_COLOQUE_AQUI")
-ZENITH_SEC = os.environ.get("ZENITH_SEC", "zp_sec_COLOQUE_AQUI")
+ZENITH_API = os.environ.get("ZENITH_API", "https://api.zenithworld.com.br")
+# Nomes do contrato (ZENITH_PUBLIC_KEY/SECRET_KEY) + fallback pros antigos.
+ZENITH_PUB = os.environ.get("ZENITH_PUBLIC_KEY") or os.environ.get("ZENITH_PUB", "zp_pub_COLOQUE_AQUI")
+ZENITH_SEC = os.environ.get("ZENITH_SECRET_KEY") or os.environ.get("ZENITH_SEC", "zp_sec_COLOQUE_AQUI")
 ZENITH_ENV = os.environ.get("ZENITH_ENV", "production")
 ZENITH_TIMEOUT = float(os.environ.get("ZENITH_TIMEOUT", "8"))
 ZENITH_LIVE = os.environ.get("ZENITH_LIVE", "1") != "0"
@@ -85,7 +87,7 @@ def _abre_circuito():
     _znth["circuito"] = "aberto"
 
 
-def zenith(method, path, body=None):
+def zenith(method, path, body=None, idempotency_key=None):
     """Chamada server-to-server. Nunca lança: devolve (status|None, dict)."""
     if not ZENITH_LIVE:
         return None, {"erro": "desligado", "ZENITH_LIVE": "0"}
@@ -96,7 +98,10 @@ def zenith(method, path, body=None):
     url = ZENITH_API.rstrip("/") + path
     data = json.dumps(body, ensure_ascii=False).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Authorization", "Bearer " + ZENITH_SEC)
+    req.add_header("X-API-Key", ZENITH_PUB)
+    req.add_header("X-API-Secret", ZENITH_SEC)
+    if idempotency_key:
+        req.add_header("Idempotency-Key", idempotency_key)
     req.add_header("Content-Type", "application/json")
     req.add_header("Accept", "application/json")
     req.add_header("User-Agent", UA)
@@ -127,8 +132,8 @@ def zenith(method, path, body=None):
 def probe_zenith():
     """Caminho barato no boot. Qualquer status HTTP (mesmo 404) prova que o
     host existe; None é DNS/TLS/timeout. Roda em thread pra não atrasar o boot."""
-    st, rj = zenith("GET", "/health")
-    _znth["ultimo"] = {"path": "/health", "status": st} if st is not None else {"erro": rj}
+    st, rj = zenith("GET", "/integrations/payment-methods")
+    _znth["ultimo"] = {"path": "/integrations/payment-methods", "status": st} if st is not None else {"erro": rj}
     if st is None:
         return {"up": False, "api": ZENITH_API, "diag": rj}
     return {"up": True, "status": st, "corpo": rj}
@@ -152,7 +157,7 @@ def _probe_bg():
 
 _campos = ("txid", "cvu", "descricao", "amount", "currency", "method", "categoria",
            "payment_method", "customer", "utm", "status", "pago", "origem", "zenith",
-           "created", "due", "updated")
+           "created", "due", "updated", "idempotency_key")
 
 
 @contextmanager
@@ -172,8 +177,11 @@ def db_init():
             txid TEXT PRIMARY KEY, cvu TEXT, descricao TEXT, amount INTEGER, currency TEXT,
             method TEXT, categoria TEXT, payment_method TEXT, customer TEXT, utm TEXT,
             status TEXT, pago INTEGER, origem TEXT, zenith TEXT,
-            created REAL, due REAL, updated REAL)""")
+            created REAL, due REAL, updated REAL, idempotency_key TEXT)""")
         c.execute("CREATE INDEX IF NOT EXISTS ix_pending ON checkout(status, origem, due)")
+        _cols = {r[1] for r in c.execute("PRAGMA table_info(checkout)")}
+        if "idempotency_key" not in _cols:
+            c.execute("ALTER TABLE checkout ADD COLUMN idempotency_key TEXT")
         c.execute("CREATE TABLE IF NOT EXISTS evento(id TEXT PRIMARY KEY, corpo TEXT, received REAL)")
 
 
@@ -276,7 +284,7 @@ METODOS = [
 ]
 
 
-def criar_checkout(corpo):
+def criar_checkout(corpo, host=""):
     try:
         dados = json.loads(corpo.decode() or "{}")
     except Exception:
@@ -292,19 +300,28 @@ def criar_checkout(corpo):
     item = dados.get("item") or {}
     tx = _txid()
 
-    st, rj = zenith("POST", "/checkout-sessions", {
-        "amount": valor, "currency": "ARS", "method": "bank-transfer",
-        "reference": tx,
-        "description": dados.get("description") or item.get("title") or "Checkout",
-        "customer": {"name": cliente.get("name")},
-        "metadata": {"utm": dados.get("utm") or {}, "paymentMethod": dados.get("paymentMethod")},
-    })
+    _idem = uuid.uuid4().hex  # persistida por intencao; retry reusa a mesma
+    _base = ("https://" + host) if host else ""
+    st, rj = zenith("POST", "/integrations/checkouts", {
+        "amount": valor, "currency": "ARS", "country": "AR",
+        "environment": ZENITH_ENV, "paymentMethod": "bank-transfer",
+        "referenceId": tx,
+        "customerName": cliente.get("name") or "",
+        "customerEmail": cliente.get("email") or "",
+        "returnUrl": os.environ.get("ZENITH_RETURN_URL") or (_base + "/resgate" if _base else ""),
+        "cancelUrl": os.environ.get("ZENITH_CANCEL_URL") or (_base + "/resgatar" if _base else ""),
+        "metadata": {"utm": dados.get("utm") or {},
+                     "paymentMethod": dados.get("paymentMethod") or "BANK_TRANSFER",
+                     "description": dados.get("description") or item.get("title") or "Checkout"},
+    }, idempotency_key=_idem)
     ao_vivo = isinstance(st, int) and 200 <= st < 300
 
     if ao_vivo:
-        txid = rj.get("id") or rj.get("txid") or tx
-        cvu = rj.get("cvu") or _cvu()
-        zstatus = str(rj.get("status") or "PENDING").upper()
+        _co = rj.get("checkout") or {}
+        _det = (rj.get("nextAction") or {}).get("details") or {}
+        txid = _co.get("id") or rj.get("id") or rj.get("txid") or tx
+        cvu = _det.get("accountNumber") or _co.get("cvu") or rj.get("cvu") or _cvu()
+        zstatus = str(_co.get("status") or rj.get("status") or "PENDING").upper()
         origem, campo_z, due = "zenith", {"status_http": st, "resposta": rj}, None
     else:
         # Zenith fora: a ordem vive local e o relógio confirma. Carimba origem
@@ -319,7 +336,7 @@ def criar_checkout(corpo):
         "payment_method": dados.get("paymentMethod") or "BANK_TRANSFER",
         "customer": cliente, "utm": dados.get("utm") or {},
         "status": zstatus.lower(), "pago": 1 if zstatus in TERMINAIS else 0,
-        "origem": origem, "zenith": campo_z,
+        "origem": origem, "zenith": campo_z, "idempotency_key": _idem,
         "created": time.time(), "due": due, "updated": time.time(),
     }), 200
 
@@ -330,9 +347,10 @@ def consultar(txid):
         return {"txid": txid, "pago": False, "status": "NOT_FOUND"}, 404
 
     if o["origem"] == "zenith":
-        st, rj = zenith("GET", "/checkout-sessions/" + urllib.parse.quote(txid))
+        st, rj = zenith("GET", "/integrations/checkouts/" + urllib.parse.quote(txid))
         if isinstance(st, int) and 200 <= st < 300:
-            zstatus = str(rj.get("status") or "PENDING").upper()
+            _co = rj.get("checkout") or {}
+            zstatus = str(_co.get("status") or rj.get("status") or "PENDING").upper()
             o.update(status=zstatus.lower(), pago=1 if zstatus in TERMINAIS else 0,
                      zenith=zstatus, updated=time.time())
             return db_put(o), 200
@@ -347,7 +365,15 @@ def consultar(txid):
     return o, 200
 
 
-def webhook(sig, corpo):
+def webhook(headers, corpo):
+    sig = headers.get("x-zenith-signature") or headers.get("x-zenith-signature-256") or headers.get("x-signature", "")
+    _ts = headers.get("x-zenith-timestamp")
+    if _ts:
+        try:
+            if abs(time.time() - float(_ts)) > 300:
+                return {"error": "timestamp_fora_da_janela"}, 401
+        except (TypeError, ValueError):
+            return {"error": "timestamp_invalido"}, 401
     if not _assinatura_ok(sig, corpo):
         return {"error": "assinatura_invalida"}, 401
     try:
@@ -355,7 +381,7 @@ def webhook(sig, corpo):
     except Exception:
         return {"error": "json_invalido"}, 400
 
-    eid = ev.get("id") or ev.get("event_id") or secrets.token_hex(8)
+    eid = headers.get("x-zenith-event-id") or ev.get("id") or ev.get("event_id") or secrets.token_hex(8)
     if db_evento_visto(eid):                     # idempotência: já processado
         return {"received": True, "duplicate": True, "event_id": eid}, 200
     db_evento_gravar(eid, corpo.decode("utf-8", "replace"))
@@ -363,6 +389,11 @@ def webhook(sig, corpo):
     dados = ev.get("data") or {}
     o = db_get(dados.get("txid") or ev.get("txid"))
     if o and str(ev.get("status", "")).upper() in TERMINAIS:
+        _co = ev.get("checkout") or ev.get("data") or {}
+        if _co.get("amount") is not None and int(_co["amount"]) != o["amount"]:
+            return {"error": "amount_divergente"}, 409
+        if _co.get("currency") and _co["currency"] != o["currency"]:
+            return {"error": "currency_divergente"}, 409
         o.update(status="paid", pago=1, origem="webhook", updated=time.time())
         db_put(o)
     return {"received": True, "duplicate": False, "event_id": eid}, 200
@@ -489,9 +520,14 @@ class Handler:
             if metodo == "GET" and raiz in ("/api/pix-status.php", "/api/zenith-status.php"):
                 self._json(*consultar((qs.get("txid") or [""])[0]))
             elif metodo == "GET" and raiz in ("/api/zenith-metodos.php", "/api/zenith-methods.php"):
-                self._json({"metodos": METODOS, "environment": ZENITH_ENV, "moeda": "ARS",
-                            "faixa": {"minimo": METHOD_MIN, "maximo": METHOD_MAX},
-                            "zenith": _znth})
+                st, rj = zenith("GET", "/integrations/payment-methods")
+                if isinstance(st, int) and 200 <= st < 300 and isinstance(rj, dict) and rj.get("methods"):
+                    self._json({"metodos": rj["methods"], "environment": ZENITH_ENV,
+                                "moeda": "ARS", "origem": "zenith"})
+                else:
+                    self._json({"metodos": METODOS, "environment": ZENITH_ENV, "moeda": "ARS",
+                                "faixa": {"minimo": METHOD_MIN, "maximo": METHOD_MAX},
+                                "origem": "local", "zenith": _znth})
             elif metodo == "GET" and raiz in ("/api/zenith-orders.php", "/api/zenith-orders"):
                 _settle()
                 todas = db_all()
@@ -499,9 +535,9 @@ class Handler:
             elif metodo == "GET" and raiz == "/api/zenith-db.php":
                 pass
             elif metodo == "POST" and raiz in ("/api/pix-criar.php", "/api/zenith-checkout.php"):
-                self._json(*criar_checkout(corpo))
+                self._json(*criar_checkout(corpo, host=headers.get("host", "")))
             elif metodo == "POST" and raiz == "/api/zenith-webhook.php":
-                self._json(*webhook(headers.get("x-zenith-signature", ""), corpo))
+                self._json(*webhook(headers, corpo))
             elif raiz == "/api/zenith-db.php":
                 with _db() as c:
                     n_ev = c.execute("SELECT COUNT(*) FROM evento").fetchone()[0]
