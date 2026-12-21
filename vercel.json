@@ -1,112 +1,17 @@
 {
-  "version": 2,
-  "builds": [
-    {
-      "src": "api/pix-criar.py",
-      "use": "@vercel/python",
-      "config": {
-        "maxDuration": 10
-      }
-    },
-    {
-      "src": "api/pix-status.py",
-      "use": "@vercel/python",
-      "config": {
-        "maxDuration": 10
-      }
-    },
-    {
-      "src": "api/zenith-webhook.py",
-      "use": "@vercel/python",
-      "config": {
-        "maxDuration": 10
-      }
-    },
-    {
-      "src": "api/zenith-health.py",
-      "use": "@vercel/python",
-      "config": {
-        "maxDuration": 10
-      }
-    },
-    {
-      "src": "**/*.{html,css,js,mjs,svg,png,webp,gif,jpg,jpeg,ico,mp4,webm,woff,woff2,txt,json}",
-      "use": "@vercel/static"
+  "functions": {
+    "api/*.py": {
+      "maxDuration": 10
     }
-  ],
-  "routes": [
+  },
+  "rewrites": [
     {
-      "src": "/api/(.*)\\.php",
-      "dest": "/api/$1"
+      "source": "/api/(.*)\\.php",
+      "destination": "/api/$1"
     },
     {
-      "src": "/api/pix-criar",
-      "dest": "/api/pix-criar.py"
-    },
-    {
-      "src": "/api/pix-status",
-      "dest": "/api/pix-status.py"
-    },
-    {
-      "src": "/api/zenith-webhook",
-      "dest": "/api/zenith-webhook.py"
-    },
-    {
-      "src": "/api/zenith-health",
-      "dest": "/api/zenith-health.py"
-    },
-    {
-      "src": "/api/healthz",
-      "dest": "/api/zenith-health.py"
-    },
-    {
-      "handle": "filesystem"
-    },
-    {
-      "src": "/((?!api/|assets/|img/|es-ar-translation\\.js|favicon\\.svg).*)",
-      "dest": "/index.html"
-    }
-  ],
-  "headers": [
-    {
-      "source": "/assets/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=604800, immutable"
-        }
-      ]
-    },
-    {
-      "source": "/img/(.*)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=604800"
-        }
-      ]
-    },
-    {
-      "source": "/(index\\.html|es-ar-translation\\.js)",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "public, max-age=0, must-revalidate"
-        }
-      ]
-    },
-    {
-      "source": "/(.*)",
-      "headers": [
-        {
-          "key": "X-Content-Type-Options",
-          "value": "nosniff"
-        },
-        {
-          "key": "Referrer-Policy",
-          "value": "strict-origin-when-cross-origin"
-        }
-      ]
+      "source": "/((?!api/|assets/|img/|es-ar-translation\\.js|favicon\\.svg).*)",
+      "destination": "/index.html"
     }
   ]
 }
