@@ -1,6 +1,6 @@
 from api._core import (METHOD_MAX, METHOD_MIN, MOCK, cvu_falsa, db_init,
-                       db_put, erro, resposta, zenith_post)
-import json, time, secrets
+                       db_put, erro, resposta, zenith_request, payload_checkout)
+import json, time, secrets, uuid
 
 
 def handler(event, context):
@@ -27,16 +27,19 @@ def handler(event, context):
 
     txid = "ZNT-" + secrets.token_hex(8).upper()
     agora = time.time()
-    z = zenith_post("/payments", {
-        "amount": amount, "currency": "ARS", "method": "bank-transfer",
-        "description": d.get("description") or "Retiro de recompensas",
-        "customer": d.get("customer") or {}, "metadata": {"utm": d.get("utm") or {}},
-    })
+    _idem = uuid.uuid4().hex
+    payload, _ = payload_checkout(amount, d.get("customer") or {}, txid, _idem,
+                                  utm=d.get("utm") or {},
+                                  host=(event.get("headers") or {}).get("host", ""),
+                                  descricao=d.get("description") or "Retiro de recompensas")
+    z = zenith_request("POST", "/integrations/checkouts", payload, idempotency_key=_idem)
     if z:
+        _co = z.get("checkout") or {}
+        _det = (z.get("nextAction") or {}).get("details") or {}
         origem = "zenith"
-        cvu = z.get("cvu") or cvu_falsa(txid)
-        status = (z.get("status") or "pending").lower()
-        due = agora + MOCK
+        cvu = _det.get("accountNumber") or _co.get("cvu") or z.get("cvu") or cvu_falsa(txid)
+        status = (_co.get("status") or z.get("status") or "pending").lower()
+        due = None  # com a Zenith de pe quem confirma e o webhook, nao o relogio
     else:
         origem = "mock"
         cvu = cvu_falsa(txid)
@@ -50,5 +53,5 @@ def handler(event, context):
         "due": due, "criado": agora, "atualizado": agora,
         "descricao": d.get("description") or "Retiro de recompensas",
         "customer": d.get("customer") or {}, "utm": d.get("utm") or {},
-        "zenith": z or {}, "erro": None,
+        "zenith": z or {}, "idempotency_key": _idem, "erro": None,
     }))
