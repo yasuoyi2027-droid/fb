@@ -3,18 +3,16 @@
   "builds": [
     {
       "src": "api/**/*.py",
-      "use": "@vercel/python"
+      "use": "@vercel/python",
+      "config": {
+        "maxDuration": 10
+      }
     },
     {
       "src": "**/*.{html,css,js,mjs,svg,png,webp,gif,jpg,jpeg,ico,mp4,webm,woff,woff2,txt,json}",
       "use": "@vercel/static"
     }
   ],
-  "functions": {
-    "api/*.py": {
-      "maxDuration": 10
-    }
-  },
   "routes": [
     {
       "src": "/api/(.*)\\.php",
