@@ -1,5 +1,5 @@
 import json, time
-from api._core import MOCK, TERMINAIS, db_get, db_init, db_put, resposta, zenith_post, erro
+from api._core import MOCK, TERMINAIS, db_get, db_init, db_put, resposta, zenith_request, erro
 
 
 def handler(event, context):
@@ -14,8 +14,9 @@ def handler(event, context):
 
     agora = time.time()
     if o["origem"] == "zenith" and not o["pago"]:
-        z = zenith_post("/payments/" + txid, {}) or {}
-        st = (z.get("status") or "").lower()
+        z = zenith_request("GET", "/integrations/checkouts/" + txid) or {}
+        _co = z.get("checkout") or {}
+        st = (_co.get("status") or z.get("status") or "").lower()
         if st in TERMINAIS:
             o.update(status="paid", pago=1, origem="zenith", zenith=z, atualizado=agora)
             o = db_put(o)
