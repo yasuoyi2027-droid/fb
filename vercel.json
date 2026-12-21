@@ -1,4 +1,17 @@
 {
+  "builds": [
+    {
+      "src": "api/*.py",
+      "use": "@vercel/python",
+      "config": {
+        "maxDuration": 10
+      }
+    },
+    {
+      "src": "**/*",
+      "use": "@vercel/static"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)\\.php",
@@ -8,10 +21,5 @@
       "source": "/((?!api/|assets/|img/|es-ar-translation\\.js|favicon\\.svg).*)",
       "destination": "/index.html"
     }
-  ],
-  "functions": {
-    "api/*.py": {
-      "maxDuration": 10
-    }
-  }
+  ]
 }
